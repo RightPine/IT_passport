@@ -4,6 +4,11 @@
  */
 
 export const CATEGORY_ORDER = ["strategy", "management", "technology"];
+export const EXAM_RATIO = {
+  strategy: 0.35,
+  management: 0.20,
+  technology: 0.45
+};
 export const PASS_OVERALL_THRESHOLD = 60;
 export const CUTOFF_CATEGORY_THRESHOLD = 30;
 export const NEAR_CUTOFF_THRESHOLD = 50;
@@ -372,3 +377,121 @@ export function getStudyRecommendation(stats) {
     ctaLabel: "全分野ランダムで総仕上げ"
   };
 }
+
+/**
+ * 問題データの収録数に関わらず、本番試験の割合（ストラテジ35%・マネジメント20%・テクノロジ45%）
+ * に従って各分野の出題数を算出する（最大剰余法）。
+ *
+ * いずれかの分野の収録数が少ない場合は、本番比率を崩さない最大出題数に自動調整します。
+ *
+ * @param {Array} questions 全問題配列
+ * @param {number|null} requestedCount 希望出題数（null の場合は比率維持できる最大数）
+ * @returns {{ total: number, counts: { strategy: number, management: number, technology: number } }}
+ */
+export function calculateExamRatioCounts(questions, requestedCount = 20) {
+  const available = {
+    strategy: 0,
+    management: 0,
+    technology: 0
+  };
+
+  for (const q of questions) {
+    if (Object.prototype.hasOwnProperty.call(available, q.category)) {
+      available[q.category] += 1;
+    }
+  }
+
+  const activeCategories = CATEGORY_ORDER.filter((id) => available[id] > 0);
+  if (activeCategories.length === 0) {
+    return { total: 0, counts: { strategy: 0, management: 0, technology: 0 } };
+  }
+
+  // 有効な分野の比率を正規化（通常は3分野すべて存在するため 0.35 / 0.20 / 0.45 そのまま）
+  const weightSum = activeCategories.reduce((sum, id) => sum + EXAM_RATIO[id], 0);
+  const weights = {};
+  for (const id of activeCategories) {
+    weights[id] = EXAM_RATIO[id] / weightSum;
+  }
+
+  // 比率を厳密に保ったまま重複なしで抽出できる最大出題数
+  const totalAvailable = activeCategories.reduce((sum, id) => sum + available[id], 0);
+  let ratioMax = Math.min(
+    ...activeCategories.map((id) => Math.floor(available[id] / weights[id]))
+  );
+  if (ratioMax < 1) {
+    ratioMax = Math.min(totalAvailable, activeCategories.length);
+  }
+
+  const targetTotal =
+    requestedCount && requestedCount > 0
+      ? Math.min(requestedCount, ratioMax, totalAvailable)
+      : Math.min(ratioMax, totalAvailable);
+
+  // 最大剰余法（Hamilton方式）で整数配分
+  const counts = { strategy: 0, management: 0, technology: 0 };
+  const quotas = activeCategories.map((id) => {
+    const exact = targetTotal * weights[id];
+    const base = Math.min(Math.floor(exact), available[id]);
+    counts[id] = base;
+    return {
+      id,
+      remainder: exact - Math.floor(exact),
+      weight: weights[id]
+    };
+  });
+
+  let assigned = activeCategories.reduce((sum, id) => sum + counts[id], 0);
+  let remaining = targetTotal - assigned;
+
+  // 端数が大きい分野から1問ずつ追加（同値の場合は本番比率が高い分野を優先）
+  quotas.sort((a, b) => {
+    if (Math.abs(b.remainder - a.remainder) > 1e-9) {
+      return b.remainder - a.remainder;
+    }
+    return b.weight - a.weight;
+  });
+
+  while (remaining > 0) {
+    let progressed = false;
+    for (const item of quotas) {
+      if (remaining <= 0) break;
+      if (counts[item.id] < available[item.id]) {
+        counts[item.id] += 1;
+        remaining -= 1;
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+
+  const finalTotal = counts.strategy + counts.management + counts.technology;
+  return { total: finalTotal, counts };
+}
+
+/**
+ * 本番試験の比率（ストラテジ35%・マネジメント20%・テクノロジ45%）に従って
+ * 各分野からランダム抽出し、全体をシャッフルした出題キューを作成する。
+ */
+export function buildExamRatioQueue(questions, requestedCount, shuffleFn) {
+  const { counts } = calculateExamRatioCounts(questions, requestedCount);
+  const pools = {
+    strategy: [],
+    management: [],
+    technology: []
+  };
+
+  for (const q of questions) {
+    if (pools[q.category]) {
+      pools[q.category].push(q);
+    }
+  }
+
+  const selected = [];
+  for (const id of CATEGORY_ORDER) {
+    const shuffledPool = shuffleFn(pools[id]);
+    selected.push(...shuffledPool.slice(0, counts[id]));
+  }
+
+  return shuffleFn(selected);
+}
+

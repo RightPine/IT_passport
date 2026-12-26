@@ -5,6 +5,7 @@
 
 const HISTORY_KEY = "it_passport_study_history_v1";
 const THEME_KEY = "it_passport_theme_v1";
+const SESSION_COUNT_KEY = "it_passport_session_count_v1";
 
 /**
  * 初期の学習履歴オブジェクトを生成
@@ -124,3 +125,28 @@ export function saveThemePreference(theme) {
     // 無視
   }
 }
+
+/**
+ * 1回の出題数設定を読み込む（デフォルト20問）
+ */
+export function loadSessionCountPreference() {
+  try {
+    const raw = window.localStorage.getItem(SESSION_COUNT_KEY);
+    const num = Number(raw);
+    return [10, 20, 40, 100].includes(num) ? num : 20;
+  } catch {
+    return 20;
+  }
+}
+
+/**
+ * 1回の出題数設定を保存する
+ */
+export function saveSessionCountPreference(count) {
+  try {
+    window.localStorage.setItem(SESSION_COUNT_KEY, String(count));
+  } catch {
+    // 無視
+  }
+}
+

@@ -125,15 +125,23 @@
 
         <!-- 実践演習・復習モード -->
         <div class="section-group">
-          <h2 class="section-label">演習モード</h2>
+          <div class="section-label-row">
+            <h2 class="section-label">演習モード</h2>
+            <div class="count-segmented" id="session-count-selector" role="group" aria-label="1回の出題数">
+              <button type="button" class="seg-btn" data-count="10" aria-pressed="false">10問</button>
+              <button type="button" class="seg-btn is-selected" data-count="20" aria-pressed="true">20問</button>
+              <button type="button" class="seg-btn" data-count="40" aria-pressed="false">40問</button>
+              <button type="button" class="seg-btn" data-count="100" aria-pressed="false">100問</button>
+            </div>
+          </div>
           <div class="mode-stack">
             <button type="button" class="mode-card mode-card--primary" id="btn-mode-random">
               <div class="mode-card-body">
                 <div class="mode-card-title-row">
                   <span class="mode-card-title">全分野ランダム出題</span>
-                  <span class="count-badge" id="badge-all-count">15問</span>
+                  <span class="count-badge" id="badge-all-count">20問</span>
                 </div>
-                <p class="mode-card-desc">3分野からバランスよくシャッフル出題</p>
+                <p class="mode-card-desc" id="desc-mode-random">本番比率 35:20:45 で出題（ス7・マ4・テ9）</p>
               </div>
               <svg class="chevron" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="m9 18 6-6-6-6"/>
@@ -178,7 +186,7 @@
             <!-- JSで4択ボタンを生成 -->
           </div>
 
-          <!-- 回答後の正誤・解説パネル -->
+          <!-- 回答後の正誤・解説パネル（独立アコーディオン形式） -->
           <div class="feedback-panel hidden" id="quiz-feedback-panel" aria-live="polite">
             <div class="feedback-verdict" id="quiz-feedback-verdict">
               <span class="verdict-icon" id="quiz-verdict-icon" aria-hidden="true"></span>
@@ -188,14 +196,46 @@
               </div>
             </div>
 
-            <div class="explanation-block">
-              <h3 class="explanation-heading">解説</h3>
-              <p class="explanation-body" id="quiz-explanation-body"></p>
+            <!-- エキスパンダー1: 正解の解説 -->
+            <div class="expander" id="expander-answer">
+              <button
+                type="button"
+                class="expander-trigger"
+                id="expander-answer-btn"
+                aria-expanded="false"
+                aria-controls="expander-answer-body"
+              >
+                <span class="expander-trigger-label">正解の解説を見る</span>
+                <svg class="expander-chevron" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6"/>
+                </svg>
+              </button>
+              <div class="expander-content hidden" id="expander-answer-body">
+                <div class="expander-inner">
+                  <p class="explanation-body" id="quiz-explanation-body"></p>
+                </div>
+              </div>
             </div>
 
-            <div class="choice-explanations-block" id="quiz-choice-explanations-block">
-              <h3 class="explanation-heading">各選択肢のポイント</h3>
-              <ul class="choice-explanations-list" id="quiz-choice-explanations-list"></ul>
+            <!-- エキスパンダー2: 各選択肢の解説 -->
+            <div class="expander" id="quiz-choice-explanations-block">
+              <button
+                type="button"
+                class="expander-trigger"
+                id="expander-choices-btn"
+                aria-expanded="false"
+                aria-controls="expander-choices-body"
+              >
+                <span class="expander-trigger-label">各選択肢の解説を見る</span>
+                <svg class="expander-chevron" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6"/>
+                </svg>
+              </button>
+              <div class="expander-content hidden" id="expander-choices-body">
+                <div class="expander-inner expander-inner--subtle">
+                  <ul class="choice-explanations-list" id="quiz-choice-explanations-list"></ul>
+                </div>
+              </div>
             </div>
           </div>
         </article>

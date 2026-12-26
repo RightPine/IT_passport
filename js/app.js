@@ -3,13 +3,17 @@ import {
   recordAnswer,
   resetHistory,
   loadThemePreference,
-  saveThemePreference
+  saveThemePreference,
+  loadSessionCountPreference,
+  saveSessionCountPreference
 } from "./storage.js";
 import {
   CUTOFF_CATEGORY_THRESHOLD,
   computeStats,
   evaluatePassLikelihood,
-  getStudyRecommendation
+  getStudyRecommendation,
+  calculateExamRatioCounts,
+  buildExamRatioQueue
 } from "./analytics.js";
 
 const CHOICE_LABELS = ["ア", "イ", "ウ", "エ"];
@@ -22,6 +26,7 @@ const state = {
   questions: [],
   categoryMeta: {},
   history: loadHistory(),
+  sessionCount: loadSessionCountPreference(),
   activeTab: "home", // "home" | "stats"
   view: "loading", // "loading" | "error" | "home" | "quiz" | "result" | "stats"
   recommendation: null,
@@ -61,8 +66,10 @@ const els = {
   homeAdviceChip: document.getElementById("home-advice-chip"),
   homeAdviceText: document.getElementById("home-advice-text"),
   homeAdviceCta: document.getElementById("home-advice-cta"),
+  sessionCountSelector: document.getElementById("session-count-selector"),
   btnModeRandom: document.getElementById("btn-mode-random"),
   badgeAllCount: document.getElementById("badge-all-count"),
+  descModeRandom: document.getElementById("desc-mode-random"),
   btnModeReview: document.getElementById("btn-mode-review"),
   badgeWrongCount: document.getElementById("badge-wrong-count"),
   descModeReview: document.getElementById("desc-mode-review"),
@@ -83,8 +90,12 @@ const els = {
   quizVerdictIcon: document.getElementById("quiz-verdict-icon"),
   quizVerdictTitle: document.getElementById("quiz-verdict-title"),
   quizVerdictSub: document.getElementById("quiz-verdict-sub"),
+  expanderAnswerBtn: document.getElementById("expander-answer-btn"),
+  expanderAnswerBody: document.getElementById("expander-answer-body"),
   quizExplanationBody: document.getElementById("quiz-explanation-body"),
   quizChoiceExplanationsBlock: document.getElementById("quiz-choice-explanations-block"),
+  expanderChoicesBtn: document.getElementById("expander-choices-btn"),
+  expanderChoicesBody: document.getElementById("expander-choices-body"),
   quizChoiceExplanationsList: document.getElementById("quiz-choice-explanations-list"),
   quizNextBtn: document.getElementById("quiz-next-btn"),
 
@@ -249,6 +260,30 @@ function applyPillVariant(el, variant) {
 }
 
 /**
+ * 1回の出題数セレクタの表示状態を更新
+ */
+function updateSessionCountButtons() {
+  if (!els.sessionCountSelector) return;
+  const buttons = els.sessionCountSelector.querySelectorAll(".seg-btn");
+  buttons.forEach((btn) => {
+    const val = Number(btn.dataset.count);
+    const selected = val === state.sessionCount;
+    btn.classList.toggle("is-selected", selected);
+    btn.setAttribute("aria-pressed", String(selected));
+  });
+}
+
+/**
+ * 正解数・回答済数のわかりやすい表記を生成
+ */
+function formatScoreCounts(correct, answered, total) {
+  if (answered === 0) {
+    return `未演習（全${total}問）`;
+  }
+  return `正解 ${correct}/${answered}問（回答済 ${answered}/${total}問）`;
+}
+
+/**
  * ホーム画面の描画
  */
 function renderHome() {
@@ -257,11 +292,17 @@ function renderHome() {
   const rec = getStudyRecommendation(stats);
   state.recommendation = rec;
 
+  updateSessionCountButtons();
+
   // 上部ステータスバナー
   els.homeStatusPill.textContent = verdict.pillText;
   applyPillVariant(els.homeStatusPill, verdict.pillVariant);
   els.homeStatusTitle.textContent = verdict.headline;
-  els.homeStatusSub.textContent = `演習済み ${stats.totalAnswered} / ${stats.totalQuestions}問`;
+  els.homeStatusSub.textContent = formatScoreCounts(
+    stats.totalCorrect,
+    stats.totalAnswered,
+    stats.totalQuestions
+  );
   els.homeStatusScore.textContent = stats.overallAccuracy !== null ? `${stats.overallAccuracy}%` : "--%";
 
   // おすすめ学習カード
@@ -270,8 +311,14 @@ function renderHome() {
   els.homeAdviceText.textContent = rec.advice;
   els.homeAdviceCta.textContent = rec.ctaLabel;
 
-  // 演習モード件数
-  els.badgeAllCount.textContent = `${stats.totalQuestions}問`;
+  // 全分野ランダム出題（本番比率 35:20:45）
+  const ratioPlan = calculateExamRatioCounts(state.questions, state.sessionCount);
+  els.badgeAllCount.textContent = `${ratioPlan.total}問`;
+  if (els.descModeRandom) {
+    els.descModeRandom.textContent = `本番比率 35:20:45（ス${ratioPlan.counts.strategy}・マ${ratioPlan.counts.management}・テ${ratioPlan.counts.technology}）`;
+  }
+
+  // 間違えた問題復習モード
   els.badgeWrongCount.textContent = `${stats.wrongCount}問`;
   els.badgeWrongCount.classList.toggle("count-badge--alert", stats.wrongCount > 0);
   els.badgeWrongCount.classList.toggle("count-badge--zero", stats.wrongCount === 0);
@@ -292,6 +339,7 @@ function renderHome() {
 
     const rateText = cat.accuracy !== null ? `${cat.accuracy}%` : "未演習";
     const isCutoff = cat.accuracy !== null && cat.accuracy < CUTOFF_CATEGORY_THRESHOLD;
+    const countDetail = formatScoreCounts(cat.correct, cat.answered, cat.total);
 
     btn.innerHTML = `
       <div class="category-row-main">
@@ -299,12 +347,11 @@ function renderHome() {
           <span class="category-dot" data-cat="${cat.id}" aria-hidden="true"></span>
           <span class="category-row-name">${cat.label}</span>
         </div>
-        <span class="category-row-desc">${cat.description}</span>
+        <span class="category-row-desc">${countDetail}</span>
       </div>
       <div class="category-row-right">
         <div class="category-row-stats">
           <span class="category-row-rate ${isCutoff ? "is-cutoff" : ""}">${rateText}</span>
-          <span class="category-row-count">${cat.answered}/${cat.total}問</span>
         </div>
         <svg class="chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="m9 18 6-6-6-6"/>
@@ -367,6 +414,7 @@ function renderStats() {
       id: "overall",
       label: "総合（全分野）",
       accuracy: stats.overallAccuracy,
+      correct: stats.totalCorrect,
       answered: stats.totalAnswered,
       total: stats.totalQuestions,
       isOverall: true
@@ -375,6 +423,7 @@ function renderStats() {
       id: c.id,
       label: c.label,
       accuracy: c.accuracy,
+      correct: c.correct,
       answered: c.answered,
       total: c.total,
       isOverall: false
@@ -398,6 +447,7 @@ function renderStats() {
 
     const widthPct = row.accuracy !== null ? row.accuracy : 0;
     const isBelowCutoff = !row.isOverall && row.accuracy !== null && row.accuracy < CUTOFF_CATEGORY_THRESHOLD;
+    const countLabel = formatScoreCounts(row.correct, row.answered, row.total);
 
     rowEl.innerHTML = `
       <div class="bar-row-head">
@@ -406,12 +456,10 @@ function renderStats() {
           <span>${row.label}</span>
           ${flagHtml}
         </span>
-        <span class="bar-row-numbers">
-          <span class="bar-row-fraction">${row.answered}/${row.total}問</span>
-          <span class="bar-row-percent">${row.accuracy !== null ? `${row.accuracy}%` : "--%"}</span>
-        </span>
+        <span class="bar-row-percent">${row.accuracy !== null ? `${row.accuracy}%` : "--%"}</span>
       </div>
-      <div class="bar-track" role="img" aria-label="${row.label} 正答率 ${row.accuracy !== null ? `${row.accuracy}%` : "未演習"}">
+      <div class="bar-row-sub">${countLabel}</div>
+      <div class="bar-track" role="img" aria-label="${row.label} ${countLabel} 正答率 ${row.accuracy !== null ? `${row.accuracy}%` : "未演習"}">
         <div class="bar-fill ${isBelowCutoff ? "is-below-cutoff" : ""}" data-cat="${row.id}" style="width: ${widthPct}%"></div>
         <span class="bar-marker bar-marker--30" title="30% 足切りライン"></span>
         <span class="bar-marker bar-marker--60" title="60% 合格基準"></span>
@@ -468,13 +516,15 @@ function startQuizSession(modeTitle, questionsQueue) {
 }
 
 function startRandomQuiz() {
-  startQuizSession("全分野ランダム", shuffle(state.questions));
+  const queue = buildExamRatioQueue(state.questions, state.sessionCount, shuffle);
+  startQuizSession("全分野ランダム（本番比率）", queue);
 }
 
 function startCategoryQuiz(categoryId) {
   const filtered = state.questions.filter((q) => q.category === categoryId);
   const label = state.categoryMeta[categoryId]?.label || categoryId;
-  startQuizSession(`${label} 演習`, shuffle(filtered));
+  const queue = shuffle(filtered).slice(0, state.sessionCount);
+  startQuizSession(`${label} 演習`, queue);
 }
 
 function startReviewQuiz() {
@@ -496,6 +546,26 @@ function runRecommendedAction() {
   } else {
     startRandomQuiz();
   }
+}
+
+/**
+ * エキスパンダー（アコーディオン）の開閉制御
+ */
+function setExpanderOpen(btn, body, isOpen) {
+  if (!btn || !body) return;
+  btn.setAttribute("aria-expanded", String(isOpen));
+  body.classList.toggle("hidden", !isOpen);
+}
+
+function toggleExpander(btn, body) {
+  if (!btn || !body) return;
+  const currentlyOpen = btn.getAttribute("aria-expanded") === "true";
+  setExpanderOpen(btn, body, !currentlyOpen);
+}
+
+function resetExpanders() {
+  setExpanderOpen(els.expanderAnswerBtn, els.expanderAnswerBody, false);
+  setExpanderOpen(els.expanderChoicesBtn, els.expanderChoicesBody, false);
 }
 
 /**
@@ -549,7 +619,8 @@ function renderCurrentQuestion() {
     els.quizChoicesList.appendChild(btn);
   });
 
-  // 解説と次へボタンをリセット
+  // 解説パネル・エキスパンダー・次へボタンをリセット（デフォルトは閉じた状態）
+  resetExpanders();
   els.quizFeedbackPanel.classList.add("hidden");
   els.quizBottomBar.classList.add("hidden");
 
@@ -815,6 +886,19 @@ function bindEvents() {
     setView("stats");
   });
 
+  // 1回の出題数切替
+  if (els.sessionCountSelector) {
+    els.sessionCountSelector.addEventListener("click", (e) => {
+      const btn = e.target.closest(".seg-btn");
+      if (!btn) return;
+      const count = Number(btn.dataset.count);
+      if (![10, 20, 40, 100].includes(count)) return;
+      state.sessionCount = count;
+      saveSessionCountPreference(count);
+      renderHome();
+    });
+  }
+
   // ホーム操作
   els.homeStatusBanner.addEventListener("click", () => {
     renderStats();
@@ -824,11 +908,17 @@ function bindEvents() {
   els.btnModeRandom.addEventListener("click", startRandomQuiz);
   els.btnModeReview.addEventListener("click", startReviewQuiz);
 
-  // クイズ操作
+  // クイズ操作・独立エキスパンダー開閉
   els.quizExitBtn.addEventListener("click", () => {
     state.session = null;
     renderHome();
     setView("home");
+  });
+  els.expanderAnswerBtn.addEventListener("click", () => {
+    toggleExpander(els.expanderAnswerBtn, els.expanderAnswerBody);
+  });
+  els.expanderChoicesBtn.addEventListener("click", () => {
+    toggleExpander(els.expanderChoicesBtn, els.expanderChoicesBody);
   });
   els.quizNextBtn.addEventListener("click", handleNextQuestion);
 
