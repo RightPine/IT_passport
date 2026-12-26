@@ -1,4 +1,5 @@
 import {
+  getLocalDateKey,
   loadHistory,
   recordAnswer,
   resetHistory,
@@ -9,6 +10,8 @@ import {
 } from "./storage.js";
 import {
   CUTOFF_CATEGORY_THRESHOLD,
+  MIN_EVALUATION_COUNT,
+  RECENT_WINDOW_SIZE,
   computeStats,
   evaluatePassLikelihood,
   getStudyRecommendation,
@@ -30,7 +33,7 @@ const state = {
   activeTab: "home", // "home" | "stats"
   view: "loading", // "loading" | "error" | "home" | "quiz" | "result" | "stats"
   recommendation: null,
-  session: null // { modeTitle, queue, index, answered, selectedChoice, results: [] }
+  session: null // { modeTitle, isReviewMode, queue, index, answered, selectedChoice, results: [] }
 };
 
 /**
@@ -71,7 +74,9 @@ const els = {
   badgeAllCount: document.getElementById("badge-all-count"),
   descModeRandom: document.getElementById("desc-mode-random"),
   btnModeReview: document.getElementById("btn-mode-review"),
+  reviewDueBox: document.getElementById("review-due-box"),
   badgeWrongCount: document.getElementById("badge-wrong-count"),
+  badgeTotalReview: document.getElementById("badge-total-review"),
   descModeReview: document.getElementById("desc-mode-review"),
   homeCategoryList: document.getElementById("home-category-list"),
 
@@ -81,6 +86,9 @@ const els = {
   quizCounter: document.getElementById("quiz-counter"),
   quizProgressBar: document.getElementById("quiz-progress-bar"),
   quizProgressFill: document.getElementById("quiz-progress-fill"),
+  quizReviewStepBanner: document.getElementById("quiz-review-step-banner"),
+  quizReviewStepText: document.getElementById("quiz-review-step-text"),
+  quizReviewStepDots: document.getElementById("quiz-review-step-dots"),
   quizCategoryChip: document.getElementById("quiz-category-chip"),
   quizSubcategoryLabel: document.getElementById("quiz-subcategory-label"),
   quizQuestionText: document.getElementById("quiz-question-text"),
@@ -90,6 +98,7 @@ const els = {
   quizVerdictIcon: document.getElementById("quiz-verdict-icon"),
   quizVerdictTitle: document.getElementById("quiz-verdict-title"),
   quizVerdictSub: document.getElementById("quiz-verdict-sub"),
+  quizReviewOutcome: document.getElementById("quiz-review-outcome"),
   expanderAnswerBtn: document.getElementById("expander-answer-btn"),
   expanderAnswerBody: document.getElementById("expander-answer-body"),
   quizExplanationBody: document.getElementById("quiz-explanation-body"),
@@ -119,6 +128,7 @@ const els = {
   criteriaOverallStatus: document.getElementById("criteria-overall-status"),
   criteriaCategories: document.getElementById("criteria-categories"),
   criteriaCategoriesStatus: document.getElementById("criteria-categories-status"),
+  statsCriteriaFootnote: document.getElementById("stats-criteria-footnote"),
   statsAdviceChip: document.getElementById("stats-advice-chip"),
   statsAdviceTitle: document.getElementById("stats-advice-title"),
   statsAdviceText: document.getElementById("stats-advice-text"),
@@ -126,8 +136,8 @@ const els = {
   statsBarChart: document.getElementById("stats-bar-chart"),
   metricAnswered: document.getElementById("metric-answered"),
   metricWrong: document.getElementById("metric-wrong"),
+  metricGraduated: document.getElementById("metric-graduated"),
   metricAttempts: document.getElementById("metric-attempts"),
-  metricCumulative: document.getElementById("metric-cumulative"),
   btnOpenResetModal: document.getElementById("btn-open-reset-modal"),
 
   // Nav & Modal & Toast
@@ -151,6 +161,16 @@ function shuffle(list) {
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
+}
+
+/**
+ * "YYYY-MM-DD" を読みやすい "M/D" 形式へ整形
+ */
+function formatShortDate(dateKey) {
+  if (!dateKey || typeof dateKey !== "string") return "";
+  const parts = dateKey.split("-");
+  if (parts.length !== 3) return dateKey;
+  return `${Number(parts[1])}/${Number(parts[2])}`;
 }
 
 /**
@@ -253,10 +273,11 @@ function updateBottomNav() {
  * ステータスバッジのクラスを適用
  */
 function applyPillVariant(el, variant) {
-  el.classList.remove("status-pill--pass", "status-pill--close", "status-pill--warn");
+  el.classList.remove("status-pill--pass", "status-pill--close", "status-pill--warn", "status-pill--info");
   if (variant === "pass") el.classList.add("status-pill--pass");
   else if (variant === "close") el.classList.add("status-pill--close");
   else if (variant === "warn") el.classList.add("status-pill--warn");
+  else if (variant === "info") el.classList.add("status-pill--info");
 }
 
 /**
@@ -274,20 +295,24 @@ function updateSessionCountButtons() {
 }
 
 /**
- * 正解数・回答済数のわかりやすい表記を生成
+ * 直近正答数と全問進捗をわかりやすく併記する
  */
-function formatScoreCounts(correct, answered, total) {
-  if (answered === 0) {
+function formatRecentAndProgress(recentCorrect, recentAnswered, answeredUnique, total) {
+  if (recentAnswered === 0 && answeredUnique === 0) {
     return `未演習（全${total}問）`;
   }
-  return `正解 ${correct}/${answered}問（回答済 ${answered}/${total}問）`;
+  if (recentAnswered === 0) {
+    return `直近未出題（回答済 ${answeredUnique}/${total}問）`;
+  }
+  return `正解 ${recentCorrect}/${recentAnswered}問（回答済 ${answeredUnique}/${total}問）`;
 }
 
 /**
  * ホーム画面の描画
  */
 function renderHome() {
-  const stats = computeStats(state.questions, state.categoryMeta, state.history);
+  const todayKey = getLocalDateKey();
+  const stats = computeStats(state.questions, state.categoryMeta, state.history, todayKey);
   const verdict = evaluatePassLikelihood(stats);
   const rec = getStudyRecommendation(stats);
   state.recommendation = rec;
@@ -298,8 +323,9 @@ function renderHome() {
   els.homeStatusPill.textContent = verdict.pillText;
   applyPillVariant(els.homeStatusPill, verdict.pillVariant);
   els.homeStatusTitle.textContent = verdict.headline;
-  els.homeStatusSub.textContent = formatScoreCounts(
-    stats.totalCorrect,
+  els.homeStatusSub.textContent = formatRecentAndProgress(
+    stats.recentCorrect,
+    stats.recentCount,
     stats.totalAnswered,
     stats.totalQuestions
   );
@@ -318,15 +344,25 @@ function renderHome() {
     els.descModeRandom.textContent = `本番比率 35:20:45（ス${ratioPlan.counts.strategy}・マ${ratioPlan.counts.management}・テ${ratioPlan.counts.technology}）`;
   }
 
-  // 間違えた問題復習モード
-  els.badgeWrongCount.textContent = `${stats.wrongCount}問`;
-  els.badgeWrongCount.classList.toggle("count-badge--alert", stats.wrongCount > 0);
-  els.badgeWrongCount.classList.toggle("count-badge--zero", stats.wrongCount === 0);
-  els.btnModeReview.disabled = stats.wrongCount === 0;
-  els.descModeReview.textContent =
-    stats.wrongCount > 0
-      ? `直近で不正解だった${stats.wrongCount}問だけを解き直します`
-      : "現在、間違えた問題はありません";
+  // 間違えた問題だけ復習（今日復習できる数を大きく＋全要復習数を小さく表示）
+  els.badgeWrongCount.textContent = `${stats.dueReviewCount}問`;
+  els.badgeTotalReview.textContent = `全要復習 ${stats.totalReviewCount}問`;
+  if (els.reviewDueBox) {
+    els.reviewDueBox.classList.toggle("has-due", stats.dueReviewCount > 0);
+  }
+  els.btnModeReview.disabled = stats.dueReviewCount === 0;
+
+  if (stats.dueReviewCount > 0) {
+    els.descModeReview.textContent =
+      stats.upcomingReviewCount > 0
+        ? `後日予定 ${stats.upcomingReviewCount}問あり・3回連続正解で卒業`
+        : "間隔を空けて3回連続正解で克服リストへ";
+  } else if (stats.totalReviewCount > 0) {
+    const nextLabel = stats.nextScheduledDate ? formatShortDate(stats.nextScheduledDate) : "後日";
+    els.descModeReview.textContent = `今日の復習は完了！（次回は ${nextLabel} に予定）`;
+  } else {
+    els.descModeReview.textContent = "現在、要復習の問題はありません";
+  }
 
   // 分野別ボタン一覧
   els.homeCategoryList.innerHTML = "";
@@ -338,8 +374,16 @@ function renderHome() {
     btn.disabled = cat.total === 0;
 
     const rateText = cat.accuracy !== null ? `${cat.accuracy}%` : "未演習";
-    const isCutoff = cat.accuracy !== null && cat.accuracy < CUTOFF_CATEGORY_THRESHOLD;
-    const countDetail = formatScoreCounts(cat.correct, cat.answered, cat.total);
+    const isCutoff =
+      stats.recentCount >= MIN_EVALUATION_COUNT &&
+      cat.accuracy !== null &&
+      cat.accuracy < CUTOFF_CATEGORY_THRESHOLD;
+    const countDetail = formatRecentAndProgress(
+      cat.recentCorrect,
+      cat.recentAnswered,
+      cat.answered,
+      cat.total
+    );
 
     btn.innerHTML = `
       <div class="category-row-main">
@@ -368,7 +412,8 @@ function renderHome() {
  * 成績・合格判定画面の描画
  */
 function renderStats() {
-  const stats = computeStats(state.questions, state.categoryMeta, state.history);
+  const todayKey = getLocalDateKey();
+  const stats = computeStats(state.questions, state.categoryMeta, state.history, todayKey);
   const verdict = evaluatePassLikelihood(stats);
   const rec = getStudyRecommendation(stats);
   state.recommendation = rec;
@@ -400,6 +445,10 @@ function renderStats() {
     verdict.categoriesStatusText
   );
 
+  if (els.statsCriteriaFootnote) {
+    els.statsCriteriaFootnote.textContent = `※通常演習の直近${RECENT_WINDOW_SIZE}問（現在 ${stats.recentCount}問・${MIN_EVALUATION_COUNT}問以上で判定確定）から算出しています。復習モードの回答は判定スコアに含みません。`;
+  }
+
   // おすすめ学習カード
   els.statsAdviceChip.textContent = rec.chipLabel;
   els.statsAdviceChip.setAttribute("data-cat", rec.chipCat);
@@ -409,12 +458,14 @@ function renderStats() {
 
   // 分野別棒グラフ（全体 + 3分野）
   els.statsBarChart.innerHTML = "";
+  const isConfirmedSample = stats.recentCount >= MIN_EVALUATION_COUNT;
   const rows = [
     {
       id: "overall",
       label: "総合（全分野）",
       accuracy: stats.overallAccuracy,
-      correct: stats.totalCorrect,
+      recentCorrect: stats.recentCorrect,
+      recentAnswered: stats.recentCount,
       answered: stats.totalAnswered,
       total: stats.totalQuestions,
       isOverall: true
@@ -423,7 +474,8 @@ function renderStats() {
       id: c.id,
       label: c.label,
       accuracy: c.accuracy,
-      correct: c.correct,
+      recentCorrect: c.recentCorrect,
+      recentAnswered: c.recentAnswered,
       answered: c.answered,
       total: c.total,
       isOverall: false
@@ -435,7 +487,7 @@ function renderStats() {
     rowEl.className = `bar-row ${idx === 1 ? "bar-row-divider" : ""}`;
 
     let flagHtml = "";
-    if (row.accuracy !== null) {
+    if (isConfirmedSample && row.accuracy !== null) {
       if (!row.isOverall && row.accuracy < CUTOFF_CATEGORY_THRESHOLD) {
         flagHtml = `<span class="bar-row-flag bar-row-flag--danger">足切り未満</span>`;
       } else if (!row.isOverall && row.accuracy < 45) {
@@ -446,8 +498,17 @@ function renderStats() {
     }
 
     const widthPct = row.accuracy !== null ? row.accuracy : 0;
-    const isBelowCutoff = !row.isOverall && row.accuracy !== null && row.accuracy < CUTOFF_CATEGORY_THRESHOLD;
-    const countLabel = formatScoreCounts(row.correct, row.answered, row.total);
+    const isBelowCutoff =
+      isConfirmedSample &&
+      !row.isOverall &&
+      row.accuracy !== null &&
+      row.accuracy < CUTOFF_CATEGORY_THRESHOLD;
+    const countLabel = formatRecentAndProgress(
+      row.recentCorrect,
+      row.recentAnswered,
+      row.answered,
+      row.total
+    );
 
     rowEl.innerHTML = `
       <div class="bar-row-head">
@@ -470,12 +531,14 @@ function renderStats() {
 
   // 学習の記録サマリー
   els.metricAnswered.textContent = `${stats.totalAnswered} / ${stats.totalQuestions}問`;
-  els.metricWrong.textContent = `${stats.wrongCount}問`;
+  els.metricWrong.textContent = `${stats.dueReviewCount} / ${stats.totalReviewCount}問`;
+  if (els.metricGraduated) {
+    els.metricGraduated.textContent = `${stats.graduatedCount}問`;
+  }
   els.metricAttempts.textContent = `${stats.totalAttempts}回`;
-  els.metricCumulative.textContent =
-    stats.cumulativeAccuracy !== null ? `${stats.cumulativeAccuracy}%` : "--%";
 
-  els.btnOpenResetModal.disabled = stats.totalAttempts === 0 && stats.totalAnswered === 0;
+  els.btnOpenResetModal.disabled =
+    stats.totalAttempts === 0 && stats.totalAnswered === 0 && stats.totalReviewCount === 0;
 }
 
 function updateCriteriaItem(container, statusEl, isMet, text) {
@@ -496,7 +559,7 @@ function updateCriteriaItem(container, statusEl, isMet, text) {
 /**
  * クイズ開始系アクション
  */
-function startQuizSession(modeTitle, questionsQueue) {
+function startQuizSession(modeTitle, questionsQueue, { isReviewMode = false } = {}) {
   if (!questionsQueue || questionsQueue.length === 0) {
     showToast("出題できる問題がありません");
     return;
@@ -504,6 +567,7 @@ function startQuizSession(modeTitle, questionsQueue) {
 
   state.session = {
     modeTitle,
+    isReviewMode,
     queue: questionsQueue,
     index: 0,
     answered: false,
@@ -517,23 +581,24 @@ function startQuizSession(modeTitle, questionsQueue) {
 
 function startRandomQuiz() {
   const queue = buildExamRatioQueue(state.questions, state.sessionCount, shuffle);
-  startQuizSession("全分野ランダム（本番比率）", queue);
+  startQuizSession("全分野ランダム（本番比率）", queue, { isReviewMode: false });
 }
 
 function startCategoryQuiz(categoryId) {
   const filtered = state.questions.filter((q) => q.category === categoryId);
   const label = state.categoryMeta[categoryId]?.label || categoryId;
   const queue = shuffle(filtered).slice(0, state.sessionCount);
-  startQuizSession(`${label} 演習`, queue);
+  startQuizSession(`${label} 演習`, queue, { isReviewMode: false });
 }
 
 function startReviewQuiz() {
-  const stats = computeStats(state.questions, state.categoryMeta, state.history);
-  if (stats.wrongQuestions.length === 0) {
-    showToast("現在、間違えた問題はありません");
+  const todayKey = getLocalDateKey();
+  const stats = computeStats(state.questions, state.categoryMeta, state.history, todayKey);
+  if (stats.dueReviewQuestions.length === 0) {
+    showToast("今日復習できる問題はありません");
     return;
   }
-  startQuizSession("間違えた問題の復習", shuffle(stats.wrongQuestions));
+  startQuizSession("間違えた問題の復習", shuffle(stats.dueReviewQuestions), { isReviewMode: true });
 }
 
 function runRecommendedAction() {
@@ -569,6 +634,29 @@ function resetExpanders() {
 }
 
 /**
+ * 復習モード時のステップ表示を更新（1/3回目・2/3回目・3/3回目）
+ */
+function renderReviewStepBanner(questionId, isReviewMode) {
+  if (!els.quizReviewStepBanner) return;
+  if (!isReviewMode) {
+    els.quizReviewStepBanner.classList.add("hidden");
+    return;
+  }
+
+  const item = state.history.reviewQueue?.[questionId];
+  const currentStreak = item ? item.streak || 0 : 0;
+  const stepNum = Math.min(3, currentStreak + 1);
+
+  els.quizReviewStepText.textContent = `復習ステップ：${stepNum}/3回目`;
+  const dots = els.quizReviewStepDots.querySelectorAll(".step-dot");
+  dots.forEach((dot, idx) => {
+    dot.classList.toggle("is-done", idx < currentStreak);
+    dot.classList.toggle("is-current", idx === currentStreak);
+  });
+  els.quizReviewStepBanner.classList.remove("hidden");
+}
+
+/**
  * 現在の問題を描画
  */
 function renderCurrentQuestion() {
@@ -585,6 +673,9 @@ function renderCurrentQuestion() {
   const pct = Math.round(((currentNum - 1) / total) * 100);
   els.quizProgressFill.style.width = `${pct}%`;
   els.quizProgressBar.setAttribute("aria-valuenow", String(pct));
+
+  // 復習ステップバー
+  renderReviewStepBanner(q.id, session.isReviewMode);
 
   // カテゴリと問題文
   const catLabel = state.categoryMeta[q.category]?.label || q.category;
@@ -619,12 +710,55 @@ function renderCurrentQuestion() {
     els.quizChoicesList.appendChild(btn);
   });
 
-  // 解説パネル・エキスパンダー・次へボタンをリセット（デフォルトは閉じた状態）
+  // 解説パネル・復習結果バー・エキスパンダー・次へボタンをリセット（デフォルト閉）
   resetExpanders();
+  els.quizReviewOutcome.classList.add("hidden");
   els.quizFeedbackPanel.classList.add("hidden");
   els.quizBottomBar.classList.add("hidden");
 
   window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+/**
+ * 復習ステップ遷移メッセージの描画
+ */
+function renderReviewOutcome(reviewOutcome, isReviewMode) {
+  const bar = els.quizReviewOutcome;
+  if (!bar) return;
+
+  bar.classList.remove("is-graduated", "is-advanced", "is-reset");
+
+  if (!reviewOutcome) {
+    bar.classList.add("hidden");
+    return;
+  }
+
+  if (isReviewMode && reviewOutcome.type === "graduated") {
+    bar.textContent = "3回連続正解！克服済みとして要復習リストから卒業しました";
+    bar.classList.add("is-graduated");
+    bar.classList.remove("hidden");
+    // 上部のドットも3つすべて完了表示へ更新
+    const dots = els.quizReviewStepDots.querySelectorAll(".step-dot");
+    dots.forEach((dot) => {
+      dot.classList.remove("is-current");
+      dot.classList.add("is-done");
+    });
+  } else if (isReviewMode && reviewOutcome.type === "advanced") {
+    const nextStr = formatShortDate(reviewOutcome.nextReviewDate);
+    const left = 3 - reviewOutcome.streak;
+    bar.textContent = `復習${reviewOutcome.streak}/3回目クリア！次回は${reviewOutcome.waitDays}日後（${nextStr}）に出題されます（卒業まであと${left}回）`;
+    bar.classList.add("is-advanced");
+    bar.classList.remove("hidden");
+  } else if (isReviewMode && reviewOutcome.type === "reset") {
+    bar.textContent = "連続正解数がリセットされました。次回また復習ステップ1/3回目から挑戦します。";
+    bar.classList.add("is-reset");
+    bar.classList.remove("hidden");
+  } else if (!isReviewMode && reviewOutcome.type === "queued") {
+    bar.textContent = "要復習リストに登録しました（間隔を空けて3回連続正解で卒業）";
+    bar.classList.remove("hidden");
+  } else {
+    bar.classList.add("hidden");
+  }
 }
 
 /**
@@ -639,14 +773,19 @@ function handleAnswerSelect(selectedIndex) {
 
   session.answered = true;
   session.selectedChoice = selectedIndex;
+
+  // localStorage へ即時保存（復習モード時は判定スコアへ含めず、間隔反復キューを更新）
+  const { history: nextHistory, reviewOutcome } = recordAnswer(state.history, q, isCorrect, {
+    isReviewMode: session.isReviewMode
+  });
+  state.history = nextHistory;
+
   session.results.push({
     question: q,
     selectedIndex,
-    isCorrect
+    isCorrect,
+    reviewOutcome
   });
-
-  // localStorage へ即時保存
-  state.history = recordAnswer(state.history, q.id, isCorrect);
 
   // 進捗バーを回答済みまで進める
   const pct = Math.round(((session.index + 1) / session.queue.length) * 100);
@@ -682,10 +821,13 @@ function handleAnswerSelect(selectedIndex) {
     ? `正解は「${correctLabel}」です`
     : `正解は「${correctLabel}：${q.choices[q.answer]}」です`;
 
+  // 復習ステップ遷移メッセージ
+  renderReviewOutcome(reviewOutcome, session.isReviewMode);
+
   // メイン解説
   els.quizExplanationBody.textContent = q.explanation || "";
 
-  // 各選択肢ごとの解説（JSONに choiceExplanations がある場合）
+  // 各選択肢ごとの解説
   if (Array.isArray(q.choiceExplanations) && q.choiceExplanations.length === q.choices.length) {
     els.quizChoiceExplanationsBlock.classList.remove("hidden");
     els.quizChoiceExplanationsList.innerHTML = "";
@@ -740,7 +882,6 @@ function handleAnswerSelect(selectedIndex) {
   els.quizFeedbackPanel.classList.remove("hidden");
   els.quizBottomBar.classList.remove("hidden");
 
-  // 解説が自然に目に入るよう軽くスクロール
   requestAnimationFrame(() => {
     const rect = els.quizFeedbackPanel.getBoundingClientRect();
     if (rect.top > window.innerHeight * 0.65) {
@@ -778,25 +919,38 @@ function renderSessionResult() {
   const correctCount = session.results.filter((r) => r.isCorrect).length;
   const rate = total > 0 ? Math.round((correctCount / total) * 100) : 0;
   const missedQuestions = session.results.filter((r) => !r.isCorrect).map((r) => r.question);
+  const graduatedInSession = session.results.filter(
+    (r) => r.reviewOutcome && r.reviewOutcome.type === "graduated"
+  ).length;
 
   els.resultModeTag.textContent = session.modeTitle;
   els.resultScoreRate.textContent = `${rate}%`;
   els.resultScoreFraction.textContent = `${correctCount} / ${total}問 正解`;
 
-  if (rate === 100) {
-    els.resultMessage.textContent = "パーフェクト！この調子で他分野も仕上げていきましょう。";
+  if (session.isReviewMode) {
+    if (graduatedInSession > 0) {
+      els.resultMessage.textContent = `${graduatedInSession}問が3回連続正解で克服済み（卒業）になりました！※復習モードは合格判定スコアには含まれません。`;
+    } else if (correctCount > 0) {
+      els.resultMessage.textContent =
+        "復習おつかれさまでした！正解した問題は次回の復習予定日に再出題されます（※復習モードは合格判定スコアに含まれません）。";
+    } else {
+      els.resultMessage.textContent =
+        "間違えた問題は復習ステップ1/3回目から再挑戦できます。解説を確認してもう一度解いてみましょう。";
+    }
+  } else if (rate === 100) {
+    els.resultMessage.textContent = "パーフェクト！この調子で通常演習を続けていきましょう。";
   } else if (rate >= 60) {
-    els.resultMessage.textContent = "合格基準の60%をクリアしました。間違えた問題を復習するとさらに確実です。";
+    els.resultMessage.textContent = "合格基準の60%をクリアしました。間違えた問題は要復習リストに登録されています。";
   } else {
-    els.resultMessage.textContent = "間違えた問題の解説を見直して、もう一度解き直してみましょう。";
+    els.resultMessage.textContent = "間違えた問題は要復習リストに登録されました。解説を見直して復習してみましょう。";
   }
 
-  // 今回間違えた問題がある場合は復習ボタンを表示
+  // 今回間違えた問題がある場合は復習モードで即再挑戦できるボタンを表示
   if (missedQuestions.length > 0) {
     els.btnResultRetryWrong.textContent = `今回間違えた${missedQuestions.length}問を復習する`;
     els.btnResultRetryWrong.classList.remove("hidden");
     els.btnResultRetryWrong.onclick = () =>
-      startQuizSession("今回間違えた問題の復習", shuffle(missedQuestions));
+      startQuizSession("今回間違えた問題の復習", shuffle(missedQuestions), { isReviewMode: true });
   } else {
     els.btnResultRetryWrong.classList.add("hidden");
   }
@@ -808,12 +962,20 @@ function renderSessionResult() {
     li.className = "session-review-item";
     const catLabel = state.categoryMeta[item.question.category]?.shortLabel || item.question.category;
 
+    let statusSuffix = "";
+    if (session.isReviewMode && item.reviewOutcome) {
+      if (item.reviewOutcome.type === "graduated") statusSuffix = "・克服卒業！";
+      else if (item.reviewOutcome.type === "advanced")
+        statusSuffix = `・次回 ${item.reviewOutcome.waitDays}日後`;
+      else if (item.reviewOutcome.type === "reset") statusSuffix = "・ステップ1へリセット";
+    }
+
     li.innerHTML = `
       <span class="review-mark ${item.isCorrect ? "review-mark--ok" : "review-mark--ng"}" aria-label="${item.isCorrect ? "正解" : "不正解"}">
         ${item.isCorrect ? "○" : "×"}
       </span>
       <div class="session-review-body">
-        <div class="session-review-meta">${catLabel}・${item.question.subcategory || ""}</div>
+        <div class="session-review-meta">${catLabel}・${item.question.subcategory || ""}${statusSuffix}</div>
         <div class="session-review-q"></div>
       </div>
     `;

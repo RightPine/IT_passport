@@ -1903,6 +1903,128 @@ ul {
   text-overflow: ellipsis;
 }
 
+/* ==========================================================================
+   Spaced Repetition & Data Collecting Indicators
+   ========================================================================== */
+
+.status-pill--info {
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* Home Review Mode Due-Today & Total Count Cluster */
+.review-count-cluster {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.review-due-box {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface-subtle);
+  color: var(--text-muted);
+}
+
+.review-due-box.has-due {
+  background-color: var(--danger-soft);
+  color: var(--danger);
+}
+
+.review-due-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.review-due-num {
+  font-family: var(--font-num);
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-total-sub {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Quiz Review Step Banner */
+.review-step-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.review-step-text {
+  font-size: 0.84rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-step-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.step-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+.step-dot.is-done {
+  background-color: var(--success);
+}
+
+.step-dot.is-current {
+  background-color: var(--accent);
+  transform: scale(1.18);
+}
+
+/* Review Outcome Transition Bar inside Feedback Panel */
+.review-outcome-bar {
+  padding: 11px 18px;
+  font-size: 0.83rem;
+  font-weight: 600;
+  line-height: 1.5;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface-subtle);
+  color: var(--text-secondary);
+}
+
+.review-outcome-bar.is-graduated {
+  background-color: var(--success-soft);
+  color: var(--success);
+}
+
+.review-outcome-bar.is-advanced {
+  background-color: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.review-outcome-bar.is-reset {
+  background-color: var(--warning-soft);
+  color: var(--warning);
+}
+
 /* Reduced Motion Support */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
